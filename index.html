@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+    <meta charset="UTF-8">
+    <title>二维码位图 → 矢量（模块版）</title>
+
+    <!-- ⭐ 必须引入这个（核心识别库） -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr/dist/jsQR.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
+            background: linear-gradient(135deg, #eef2f7, #f9fbfd);
+        }
+
+        /* 主容器 */
+        .container,
+        .box {
+            width: 720px;
+            margin: 60px auto;
+            background: #fff;
+            padding: 30px;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+            text-align: center;
+        }
+
+        /* 标题 */
+        h2 {
+            margin-bottom: 20px;
+            font-weight: 600;
+        }
+
+        /* 文件选择 */
+        input[type="file"] {
+            margin: 20px 0;
+        }
+
+        /* 原图框（保留你橙色风格） */
+        img#preview {
+            max-width: 260px;
+            display: block;
+            margin: 10px auto;
+            border: 8px solid #ff9800;
+            border-radius: 12px;
+            background: #fff;
+        }
+
+        /* 矢量结果 */
+        #vectorContainer svg {
+            margin-top: 25px;
+            max-width: 100%;
+            border-radius: 10px;
+            border: 1px solid #eee;
+            background: #fff;
+        }
+
+        /* 状态文字 */
+        #status {
+            margin-top: 10px;
+            font-weight: 500;
+            color: #4caf50;
+        }
+
+        /* 按钮 */
+        button {
+            margin: 10px 5px;
+            padding: 10px 18px;
+            border-radius: 8px;
+            border: none;
+            background: #1677ff;
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        button:hover {
+            background: #0d5ed7;
+            transform: translateY(-1px);
+        }
+
+        /* PDF按钮特殊色 */
+        button:last-child {
+            background: #28a745;
+        }
+
+        button:last-child:hover {
+            background: #1e7e34;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="box">
+
+        <h2>二维码位图 → 矢量（模块版）</h2>
+
+        <input type="file" id="fileInput">
+
+        <br>
+
+        <img id="preview">
+
+        <p id="status">等待上传</p>
+
+        <div id="vectorContainer"></div>
+
+        <button onclick="exportPDF()">导出PDF</button>
+
+        <button onclick="exportSVG()">导出SVG</button>
+
+    </div>
+
+
+    <script>
+        let vectorSvg = "";
+
+        document.getElementById("fileInput").addEventListener("change", e => {
+            const file = e.target.files[0];
+            const img = document.getElementById("preview");
+
+            img.onload = () => {
+                document.getElementById("status").innerText = "处理中...";
+                process(img);
+            };
+
+            img.src = URL.createObjectURL(file);
+        });
+
+
+        function process(img) {
+
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d");
+
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+
+            ctx.drawImage(img, 0, 0);
+
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+            const code = jsQR(imageData.data, canvas.width, canvas.height);
+
+            if (!code) {
+                document.getElementById("status").innerText = "❌ 识别失败";
+                return;
+            }
+
+            const qrCanvas = extractQR(ctx, code.location, 400);
+
+            vectorizeGrid(qrCanvas);
+        }
+
+
+        function extractQR(ctx, loc, size) {
+
+            const canvas = document.createElement("canvas");
+            const c = canvas.getContext("2d");
+
+            canvas.width = size;
+            canvas.height = size;
+
+            const minX = Math.min(
+                loc.topLeftCorner.x,
+                loc.topRightCorner.x,
+                loc.bottomLeftCorner.x
+            );
+
+            const minY = Math.min(
+                loc.topLeftCorner.y,
+                loc.topRightCorner.y,
+                loc.bottomLeftCorner.y
+            );
+
+            const maxX = Math.max(
+                loc.topLeftCorner.x,
+                loc.topRightCorner.x,
+                loc.bottomRightCorner.x
+            );
+
+            const maxY = Math.max(
+                loc.topLeftCorner.y,
+                loc.bottomLeftCorner.y,
+                loc.bottomRightCorner.y
+            );
+
+            const w = maxX - minX;
+            const h = maxY - minY;
+
+            c.drawImage(ctx.canvas, minX, minY, w, h, 0, 0, size, size);
+
+            return canvas;
+        }
+
+
+        function vectorizeGrid(canvas) {
+
+            const ctx = canvas.getContext("2d");
+            const size = canvas.width;
+
+            const data = ctx.getImageData(0, 0, size, size).data;
+
+            const grid = detectGrid(size, data);
+            const cell = size / grid;
+
+            let svg = `<svg xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 ${size} ${size}"
+                    shape-rendering="crispEdges">`;
+
+            svg += `<rect width="100%" height="100%" fill="white"/>`;
+
+            for (let y = 0; y < grid; y++) {
+                for (let x = 0; x < grid; x++) {
+
+                    const px = Math.floor((x + 0.5) * cell);
+                    const py = Math.floor((y + 0.5) * cell);
+
+                    const i = (py * size + px) * 4;
+                    const gray = (data[i] + data[i + 1] + data[i + 2]) / 3;
+
+                    if (gray < 128) {
+                        svg += `<rect x="${x * cell}" y="${y * cell}" width="${cell}" height="${cell}" fill="black"/>`;
+                    }
+                }
+            }
+
+            svg += "</svg>";
+
+            document.getElementById("vectorContainer").innerHTML = svg;
+            vectorSvg = svg;
+
+            document.getElementById("status").innerText = "✅ 完成";
+        }
+
+
+        function detectGrid(size, data) {
+
+            const candidates = [21, 25, 29, 33, 37, 41];
+            let best = 21;
+            let bestScore = Infinity;
+
+            for (let g of candidates) {
+
+                let cell = size / g;
+                let score = 0;
+
+                for (let y = 0; y < 7; y++) {
+                    for (let x = 0; x < 7; x++) {
+
+                        const px = Math.floor((x + 0.5) * cell);
+                        const py = Math.floor((y + 0.5) * cell);
+
+                        const i = (py * size + px) * 4;
+                        const gray = (data[i] + data[i + 1] + data[i + 2]) / 3;
+
+                        const shouldBlack =
+                            x === 0 || x === 6 ||
+                            y === 0 || y === 6 ||
+                            (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+
+                        if (shouldBlack && gray > 128) score++;
+                        if (!shouldBlack && gray < 128) score++;
+                    }
+                }
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = g;
+                }
+            }
+
+            return best;
+        }
+
+
+        function exportSVG() {
+            const blob = new Blob([vectorSvg], { type: "image/svg+xml" });
+            const url = URL.createObjectURL(blob);
+
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "qr.svg";
+            a.click();
+        }
+
+        function exportPDF() {
+
+            if (!vectorSvg) {
+                alert("请先生成二维码");
+                return;
+            }
+
+            const { jsPDF } = window.jspdf;
+
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d");
+
+            const img = new Image();
+
+            const svgBlob = new Blob([vectorSvg], {
+                type: "image/svg+xml;charset=utf-8"
+            });
+
+            const url = URL.createObjectURL(svgBlob);
+
+            img.onload = function () {
+
+                // ⭐ 关键：提高分辨率（解决你之前模糊/错位）
+                const scale = 3;
+
+                canvas.width = img.width * scale;
+                canvas.height = img.height * scale;
+
+                ctx.fillStyle = "#fff";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                const pngData = canvas.toDataURL("image/png");
+
+                const pdf = new jsPDF({
+                    unit: "pt",
+                    format: [canvas.width, canvas.height]
+                });
+
+                pdf.addImage(pngData, "PNG", 0, 0, canvas.width, canvas.height);
+                pdf.save("qrcode.pdf");
+
+                URL.revokeObjectURL(url);
+            };
+
+            img.onerror = function () {
+                alert("PDF生成失败（SVG解析失败）");
+            };
+
+            img.src = url;
+        }
+    </script>
+
+</body>
+
+</html>
